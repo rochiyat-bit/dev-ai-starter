@@ -1,0 +1,605 @@
+---
+title: "Membangun Aplikasi Flutter Pertama: Todo App dengan SQLite"
+description: "Pelajari cara membuat aplikasi Todo List lengkap dengan Flutter dan SQLite database untuk penyimpanan data lokal"
+date: "2025-01-15"
+category: "flutter"
+tags: ["flutter", "sqlite", "mobile", "dart", "database"]
+author: "Rochiyat"
+readingTime: "15 min"
+difficulty: "beginner"
+featured: true
+image: "/images/flutter-todo-app.jpg"
+---
+
+## Overview
+
+Dalam tutorial ini, kita akan membangun aplikasi Todo List lengkap menggunakan Flutter dan SQLite untuk penyimpanan data lokal. Aplikasi ini akan memiliki fitur CRUD (Create, Read, Update, Delete) yang lengkap.
+
+<Callout type="info" title="Apa yang akan kamu pelajari">
+- Setup project Flutter
+- Integrasi SQLite database
+- Implementasi CRUD operations
+- State management dengan Provider
+- UI/UX best practices
+</Callout>
+
+## Prerequisites
+
+Sebelum memulai, pastikan kamu sudah:
+
+- Install Flutter SDK
+- Install Android Studio atau VS Code
+- Pemahaman dasar Dart dan Flutter
+- Familiar dengan konsep OOP
+
+## Setup Project
+
+### Step 1: Buat Project Flutter Baru
+
+```bash
+flutter create todo_app
+cd todo_app
+```
+
+### Step 2: Tambahkan Dependencies
+
+Buka file `pubspec.yaml` dan tambahkan dependencies berikut:
+
+```yaml
+dependencies:
+  flutter:
+    sdk: flutter
+  sqflite: ^2.3.0
+  path: ^1.8.3
+  provider: ^6.1.1
+  intl: ^0.19.0
+```
+
+Jalankan command berikut untuk install dependencies:
+
+```bash
+flutter pub get
+```
+
+<Callout type="tip">
+sqflite adalah package untuk SQLite database di Flutter, sedangkan provider digunakan untuk state management.
+</Callout>
+
+## Membuat Database Helper
+
+Buat file `lib/database/database_helper.dart`:
+
+```dart
+import 'package:sqflite/sqflite.dart';
+import 'package:path/path.dart';
+import '../models/todo.dart';
+
+class DatabaseHelper {
+  static final DatabaseHelper instance = DatabaseHelper._init();
+  static Database? _database;
+
+  DatabaseHelper._init();
+
+  Future<Database> get database async {
+    if (_database != null) return _database!;
+    _database = await _initDB('todos.db');
+    return _database!;
+  }
+
+  Future<Database> _initDB(String filePath) async {
+    final dbPath = await getDatabasesPath();
+    final path = join(dbPath, filePath);
+
+    return await openDatabase(
+      path,
+      version: 1,
+      onCreate: _createDB,
+    );
+  }
+
+  Future _createDB(Database db, int version) async {
+    const idType = 'INTEGER PRIMARY KEY AUTOINCREMENT';
+    const textType = 'TEXT NOT NULL';
+    const boolType = 'BOOLEAN NOT NULL';
+    const integerType = 'INTEGER NOT NULL';
+
+    await db.execute('''
+      CREATE TABLE todos (
+        id $idType,
+        title $textType,
+        description TEXT,
+        isCompleted $boolType,
+        createdAt $integerType
+      )
+    ''');
+  }
+
+  Future<int> create(Todo todo) async {
+    final db = await instance.database;
+    return await db.insert('todos', todo.toMap());
+  }
+
+  Future<List<Todo>> readAllTodos() async {
+    final db = await instance.database;
+    const orderBy = 'createdAt DESC';
+
+    final result = await db.query('todos', orderBy: orderBy);
+    return result.map((json) => Todo.fromMap(json)).toList();
+  }
+
+  Future<int> update(Todo todo) async {
+    final db = await instance.database;
+    return db.update(
+      'todos',
+      todo.toMap(),
+      where: 'id = ?',
+      whereArgs: [todo.id],
+    );
+  }
+
+  Future<int> delete(int id) async {
+    final db = await instance.database;
+    return await db.delete(
+      'todos',
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  Future close() async {
+    final db = await instance.database;
+    db.close();
+  }
+}
+```
+
+## Membuat Model Todo
+
+Buat file `lib/models/todo.dart`:
+
+```dart
+class Todo {
+  final int? id;
+  final String title;
+  final String? description;
+  final bool isCompleted;
+  final DateTime createdAt;
+
+  const Todo({
+    this.id,
+    required this.title,
+    this.description,
+    required this.isCompleted,
+    required this.createdAt,
+  });
+
+  Map<String, dynamic> toMap() {
+    return {
+      'id': id,
+      'title': title,
+      'description': description,
+      'isCompleted': isCompleted ? 1 : 0,
+      'createdAt': createdAt.millisecondsSinceEpoch,
+    };
+  }
+
+  factory Todo.fromMap(Map<String, dynamic> map) {
+    return Todo(
+      id: map['id'] as int?,
+      title: map['title'] as String,
+      description: map['description'] as String?,
+      isCompleted: map['isCompleted'] == 1,
+      createdAt: DateTime.fromMillisecondsSinceEpoch(map['createdAt'] as int),
+    );
+  }
+
+  Todo copyWith({
+    int? id,
+    String? title,
+    String? description,
+    bool? isCompleted,
+    DateTime? createdAt,
+  }) {
+    return Todo(
+      id: id ?? this.id,
+      title: title ?? this.title,
+      description: description ?? this.description,
+      isCompleted: isCompleted ?? this.isCompleted,
+      createdAt: createdAt ?? this.createdAt,
+    );
+  }
+}
+```
+
+## Implementasi State Management dengan Provider
+
+Buat file `lib/providers/todo_provider.dart`:
+
+```dart
+import 'package:flutter/foundation.dart';
+import '../database/database_helper.dart';
+import '../models/todo.dart';
+
+class TodoProvider with ChangeNotifier {
+  List<Todo> _todos = [];
+  bool _isLoading = false;
+
+  List<Todo> get todos => _todos;
+  bool get isLoading => _isLoading;
+
+  Future<void> loadTodos() async {
+    _isLoading = true;
+    notifyListeners();
+
+    _todos = await DatabaseHelper.instance.readAllTodos();
+
+    _isLoading = false;
+    notifyListeners();
+  }
+
+  Future<void> addTodo(Todo todo) async {
+    await DatabaseHelper.instance.create(todo);
+    await loadTodos();
+  }
+
+  Future<void> updateTodo(Todo todo) async {
+    await DatabaseHelper.instance.update(todo);
+    await loadTodos();
+  }
+
+  Future<void> deleteTodo(int id) async {
+    await DatabaseHelper.instance.delete(id);
+    await loadTodos();
+  }
+
+  Future<void> toggleTodoStatus(Todo todo) async {
+    final updatedTodo = todo.copyWith(isCompleted: !todo.isCompleted);
+    await updateTodo(updatedTodo);
+  }
+}
+```
+
+## Membuat UI
+
+### Home Screen
+
+Buat file `lib/screens/home_screen.dart`:
+
+```dart
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import 'package:intl/intl.dart';
+import '../providers/todo_provider.dart';
+import '../models/todo.dart';
+import 'add_todo_screen.dart';
+
+class HomeScreen extends StatefulWidget {
+  const HomeScreen({Key? key}) : super(key: key);
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      Provider.of<TodoProvider>(context, listen: false).loadTodos();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('My Todos'),
+        elevation: 0,
+      ),
+      body: Consumer<TodoProvider>(
+        builder: (context, todoProvider, child) {
+          if (todoProvider.isLoading) {
+            return const Center(child: CircularProgressIndicator());
+          }
+
+          if (todoProvider.todos.isEmpty) {
+            return Center(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    Icons.check_circle_outline,
+                    size: 100,
+                    color: Colors.grey[300],
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    'No todos yet',
+                    style: Theme.of(context).textTheme.headlineSmall,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Tap the + button to add a todo',
+                    style: TextStyle(color: Colors.grey[600]),
+                  ),
+                ],
+              ),
+            );
+          }
+
+          return ListView.builder(
+            itemCount: todoProvider.todos.length,
+            padding: const EdgeInsets.all(16),
+            itemBuilder: (context, index) {
+              final todo = todoProvider.todos[index];
+              return TodoItem(todo: todo);
+            },
+          );
+        },
+      ),
+      floatingActionButton: FloatingActionButton(
+        onPressed: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute(builder: (context) => const AddTodoScreen()),
+          );
+        },
+        child: const Icon(Icons.add),
+      ),
+    );
+  }
+}
+
+class TodoItem extends StatelessWidget {
+  final Todo todo;
+
+  const TodoItem({Key? key, required this.todo}) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: ListTile(
+        leading: Checkbox(
+          value: todo.isCompleted,
+          onChanged: (_) {
+            Provider.of<TodoProvider>(context, listen: false)
+                .toggleTodoStatus(todo);
+          },
+        ),
+        title: Text(
+          todo.title,
+          style: TextStyle(
+            decoration: todo.isCompleted ? TextDecoration.lineThrough : null,
+          ),
+        ),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (todo.description != null) ...[
+              const SizedBox(height: 4),
+              Text(todo.description!),
+            ],
+            const SizedBox(height: 4),
+            Text(
+              DateFormat('MMM dd, yyyy').format(todo.createdAt),
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+        ),
+        trailing: IconButton(
+          icon: const Icon(Icons.delete, color: Colors.red),
+          onPressed: () {
+            showDialog(
+              context: context,
+              builder: (context) => AlertDialog(
+                title: const Text('Delete Todo'),
+                content: const Text('Are you sure you want to delete this todo?'),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: const Text('Cancel'),
+                  ),
+                  TextButton(
+                    onPressed: () {
+                      Provider.of<TodoProvider>(context, listen: false)
+                          .deleteTodo(todo.id!);
+                      Navigator.pop(context);
+                    },
+                    child: const Text('Delete'),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+```
+
+### Add Todo Screen
+
+Buat file `lib/screens/add_todo_screen.dart`:
+
+```dart
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import '../providers/todo_provider.dart';
+import '../models/todo.dart';
+
+class AddTodoScreen extends StatefulWidget {
+  const AddTodoScreen({Key? key}) : super(key: key);
+
+  @override
+  State<AddTodoScreen> createState() => _AddTodoScreenState();
+}
+
+class _AddTodoScreenState extends State<AddTodoScreen> {
+  final _formKey = GlobalKey<FormState>();
+  final _titleController = TextEditingController();
+  final _descriptionController = TextEditingController();
+
+  @override
+  void dispose() {
+    _titleController.dispose();
+    _descriptionController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _saveTodo() async {
+    if (_formKey.currentState!.validate()) {
+      final todo = Todo(
+        title: _titleController.text,
+        description: _descriptionController.text.isEmpty
+            ? null
+            : _descriptionController.text,
+        isCompleted: false,
+        createdAt: DateTime.now(),
+      );
+
+      await Provider.of<TodoProvider>(context, listen: false).addTodo(todo);
+
+      if (mounted) {
+        Navigator.pop(context);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Add Todo'),
+      ),
+      body: Form(
+        key: _formKey,
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            TextFormField(
+              controller: _titleController,
+              decoration: const InputDecoration(
+                labelText: 'Title',
+                border: OutlineInputBorder(),
+              ),
+              validator: (value) {
+                if (value == null || value.isEmpty) {
+                  return 'Please enter a title';
+                }
+                return null;
+              },
+            ),
+            const SizedBox(height: 16),
+            TextFormField(
+              controller: _descriptionController,
+              decoration: const InputDecoration(
+                labelText: 'Description (optional)',
+                border: OutlineInputBorder(),
+              ),
+              maxLines: 3,
+            ),
+            const SizedBox(height: 24),
+            ElevatedButton(
+              onPressed: _saveTodo,
+              style: ElevatedButton.styleFrom(
+                padding: const EdgeInsets.all(16),
+              ),
+              child: const Text('Save Todo'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+```
+
+## Setup Main.dart
+
+Update file `lib/main.dart`:
+
+```dart
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import 'providers/todo_provider.dart';
+import 'screens/home_screen.dart';
+
+void main() {
+  runApp(const MyApp());
+}
+
+class MyApp extends StatelessWidget {
+  const MyApp({Key? key}) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    return ChangeNotifierProvider(
+      create: (context) => TodoProvider(),
+      child: MaterialApp(
+        title: 'Todo App',
+        theme: ThemeData(
+          primarySwatch: Colors.blue,
+          useMaterial3: true,
+        ),
+        home: const HomeScreen(),
+        debugShowCheckedModeBanner: false,
+      ),
+    );
+  }
+}
+```
+
+## Testing Aplikasi
+
+Jalankan aplikasi dengan command:
+
+```bash
+flutter run
+```
+
+<Callout type="success">
+Aplikasi Todo kamu sekarang sudah berfungsi dengan SQLite database!
+</Callout>
+
+## Common Errors & Troubleshooting
+
+### Error: MissingPluginException
+
+**Solusi:** Restart aplikasi atau jalankan `flutter clean` kemudian `flutter pub get`.
+
+### Database tidak tersimpan
+
+**Solusi:** Pastikan kamu memanggil `await` pada semua database operations.
+
+### Build error setelah add dependencies
+
+**Solusi:** Jalankan `flutter clean && flutter pub get` kemudian rebuild.
+
+## Kesimpulan
+
+Dalam tutorial ini, kita telah berhasil membuat aplikasi Todo List lengkap dengan:
+
+- SQLite database untuk penyimpanan lokal
+- CRUD operations yang lengkap
+- State management dengan Provider
+- UI yang clean dan responsive
+- Error handling yang baik
+
+## Next Steps
+
+Untuk meningkatkan aplikasi ini, kamu bisa menambahkan:
+
+- Search functionality
+- Filter by status (completed/pending)
+- Categories atau tags untuk todos
+- Dark mode support
+- Export/import data
+- Notifications untuk reminder
+
+## Source Code
+
+Source code lengkap bisa kamu akses di [GitHub Repository](https://github.com/kodelok/flutter-todo-app) (placeholder).
+
+Selamat belajar!

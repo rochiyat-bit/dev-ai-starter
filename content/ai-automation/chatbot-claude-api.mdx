@@ -1,0 +1,105 @@
+---
+title: "Membuat Chatbot Cerdas dengan Claude API"
+description: "Tutorial lengkap membuat chatbot AI yang powerful menggunakan Anthropic Claude API"
+date: "2025-01-07"
+category: "ai-automation"
+tags: ["ai", "chatbot", "claude", "api", "automation"]
+author: "Rochiyat"
+readingTime: "16 min"
+difficulty: "intermediate"
+featured: true
+image: "/images/claude-chatbot.jpg"
+---
+
+## Overview
+
+Claude dari Anthropic adalah salah satu LLM (Large Language Model) terbaik saat ini. Tutorial ini akan mengajarkan cara membuat chatbot yang powerful menggunakan Claude API.
+
+## Setup Claude API
+
+\`\`\`bash
+npm install @anthropic-ai/sdk
+\`\`\`
+
+## Basic Chat Implementation
+
+\`\`\`typescript
+import Anthropic from '@anthropic-ai/sdk';
+
+const anthropic = new Anthropic({
+  apiKey: process.env.ANTHROPIC_API_KEY,
+});
+
+async function chat(userMessage: string) {
+  const message = await anthropic.messages.create({
+    model: 'claude-3-5-sonnet-20241022',
+    max_tokens: 1024,
+    messages: [
+      {
+        role: 'user',
+        content: userMessage,
+      },
+    ],
+  });
+
+  return message.content[0].text;
+}
+\`\`\`
+
+## Conversation History
+
+\`\`\`typescript
+interface Message {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+class ConversationManager {
+  private messages: Message[] = [];
+
+  async sendMessage(userMessage: string): Promise<string> {
+    this.messages.push({
+      role: 'user',
+      content: userMessage,
+    });
+
+    const response = await anthropic.messages.create({
+      model: 'claude-3-5-sonnet-20241022',
+      max_tokens: 1024,
+      messages: this.messages,
+    });
+
+    const assistantMessage = response.content[0].text;
+
+    this.messages.push({
+      role: 'assistant',
+      content: assistantMessage,
+    });
+
+    return assistantMessage;
+  }
+
+  clearHistory() {
+    this.messages = [];
+  }
+}
+\`\`\`
+
+## System Prompts
+
+\`\`\`typescript
+const systemPrompt = \`You are a helpful AI assistant specialized in programming.
+You provide clear, concise answers with code examples when appropriate.
+You are friendly and patient with beginners.\`;
+
+const message = await anthropic.messages.create({
+  model: 'claude-3-5-sonnet-20241022',
+  max_tokens: 1024,
+  system: systemPrompt,
+  messages: [...],
+});
+\`\`\`
+
+## Kesimpulan
+
+Claude API memungkinkan kamu membuat chatbot yang powerful dengan kemampuan reasoning yang excellent. Perfect untuk customer support, coding assistant, dan berbagai use case lainnya!

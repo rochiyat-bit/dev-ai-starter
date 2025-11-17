@@ -1,0 +1,59 @@
+---
+title: "Implementasi HL7 FHIR untuk Healthcare Interoperability"
+description: "Pelajari cara mengimplementasikan HL7 FHIR standard untuk pertukaran data kesehatan yang interoperable"
+date: "2025-01-08"
+category: "healthcare"
+tags: ["healthcare", "hl7", "fhir", "interoperability", "api"]
+author: "Rochiyat"
+readingTime: "18 min"
+difficulty: "advanced"
+featured: false
+image: "/images/hl7-fhir.jpg"
+---
+
+## Overview
+
+HL7 FHIR (Fast Healthcare Interoperability Resources) adalah standard modern untuk pertukaran data kesehatan. Tutorial ini akan memandu implementasi FHIR di sistem healthcare kamu.
+
+## FHIR Resources
+
+FHIR mendefinisikan resources seperti:
+- Patient
+- Observation
+- Medication
+- Appointment
+- DiagnosticReport
+
+## Sample Patient Resource
+
+\`\`\`json
+{
+  "resourceType": "Patient",
+  "id": "example",
+  "name": [{
+    "use": "official",
+    "family": "Doe",
+    "given": ["John"]
+  }],
+  "gender": "male",
+  "birthDate": "1990-01-15"
+}
+\`\`\`
+
+## Implementation dengan Node.js
+
+\`\`\`typescript
+import express from 'express';
+import { Patient } from 'fhir/r4';
+
+const app = express();
+
+app.get('/fhir/Patient/:id', async (req, res) => {
+  const patient: Patient = await getPatient(req.params.id);
+  res.json(patient);
+});
+\`\`\`
+
+## Kesimpulan
+
+FHIR memungkinkan interoperability yang lebih baik dalam healthcare systems. Gunakan standard ini untuk membangun sistem yang compatible dengan ekosistem healthcare global.

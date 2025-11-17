@@ -1,0 +1,658 @@
+---
+title: "Membuat REST API dengan Node.js, Express, dan PostgreSQL"
+description: "Tutorial lengkap membuat REST API modern dengan Node.js, Express.js, dan PostgreSQL database"
+date: "2025-01-14"
+category: "nodejs"
+tags: ["nodejs", "express", "postgresql", "rest-api", "backend"]
+author: "Rochiyat"
+readingTime: "18 min"
+difficulty: "intermediate"
+featured: true
+image: "/images/nodejs-rest-api.jpg"
+---
+
+## Overview
+
+Dalam tutorial ini, kita akan membangun REST API yang production-ready menggunakan Node.js, Express.js, dan PostgreSQL. API ini akan memiliki fitur authentication, validation, error handling, dan best practices untuk backend development.
+
+<Callout type="info">
+REST API (Representational State Transfer) adalah arsitektur untuk membangun web services yang scalable dan maintainable.
+</Callout>
+
+## Prerequisites
+
+- Node.js v18+ terinstall
+- PostgreSQL terinstall
+- Pemahaman dasar JavaScript dan SQL
+- Postman atau Thunder Client untuk testing
+
+## Project Setup
+
+```bash
+mkdir nodejs-rest-api
+cd nodejs-rest-api
+npm init -y
+```
+
+### Install Dependencies
+
+```bash
+npm install express pg dotenv bcrypt jsonwebtoken
+npm install -D nodemon typescript @types/node @types/express
+```
+
+### Initialize TypeScript
+
+```bash
+npx tsc --init
+```
+
+Update `tsconfig.json`:
+
+```json
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "module": "commonjs",
+    "outDir": "./dist",
+    "rootDir": "./src",
+    "strict": true,
+    "esModuleInterop": true
+  }
+}
+```
+
+## Database Setup
+
+### Create Database
+
+```sql
+CREATE DATABASE api_db;
+```
+
+### Create Users Table
+
+```sql
+CREATE TABLE users (
+  id SERIAL PRIMARY KEY,
+  name VARCHAR(100) NOT NULL,
+  email VARCHAR(100) UNIQUE NOT NULL,
+  password VARCHAR(255) NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE posts (
+  id SERIAL PRIMARY KEY,
+  title VARCHAR(255) NOT NULL,
+  content TEXT,
+  user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+```
+
+## Project Structure
+
+```
+src/
+├── config/
+│   └── database.ts
+├── controllers/
+│   ├── authController.ts
+│   └── postController.ts
+├── middleware/
+│   ├── auth.ts
+│   └── errorHandler.ts
+├── models/
+│   ├── User.ts
+│   └── Post.ts
+├── routes/
+│   ├── auth.ts
+│   └── posts.ts
+├── utils/
+│   └── validation.ts
+└── server.ts
+```
+
+## Database Configuration
+
+Create `src/config/database.ts`:
+
+```typescript
+import { Pool } from 'pg';
+import dotenv from 'dotenv';
+
+dotenv.config();
+
+export const pool = new Pool({
+  host: process.env.DB_HOST || 'localhost',
+  port: parseInt(process.env.DB_PORT || '5432'),
+  database: process.env.DB_NAME,
+  user: process.env.DB_USER,
+  password: process.env.DB_PASSWORD,
+});
+
+pool.on('connect', () => {
+  console.log('Database connected successfully');
+});
+```
+
+## Models
+
+### User Model
+
+Create `src/models/User.ts`:
+
+```typescript
+import { pool } from '../config/database';
+import bcrypt from 'bcrypt';
+
+export interface User {
+  id?: number;
+  name: string;
+  email: string;
+  password: string;
+  created_at?: Date;
+}
+
+export class UserModel {
+  static async create(user: User): Promise<User> {
+    const hashedPassword = await bcrypt.hash(user.password, 10);
+
+    const query = `
+      INSERT INTO users (name, email, password)
+      VALUES ($1, $2, $3)
+      RETURNING id, name, email, created_at
+    `;
+
+    const result = await pool.query(query, [
+      user.name,
+      user.email,
+      hashedPassword,
+    ]);
+
+    return result.rows[0];
+  }
+
+  static async findByEmail(email: string): Promise<User | null> {
+    const query = 'SELECT * FROM users WHERE email = $1';
+    const result = await pool.query(query, [email]);
+    return result.rows[0] || null;
+  }
+
+  static async findById(id: number): Promise<User | null> {
+    const query = 'SELECT id, name, email, created_at FROM users WHERE id = $1';
+    const result = await pool.query(query, [id]);
+    return result.rows[0] || null;
+  }
+
+  static async comparePassword(
+    plainPassword: string,
+    hashedPassword: string
+  ): Promise<boolean> {
+    return await bcrypt.compare(plainPassword, hashedPassword);
+  }
+}
+```
+
+### Post Model
+
+Create `src/models/Post.ts`:
+
+```typescript
+import { pool } from '../config/database';
+
+export interface Post {
+  id?: number;
+  title: string;
+  content: string;
+  user_id: number;
+  created_at?: Date;
+}
+
+export class PostModel {
+  static async create(post: Post): Promise<Post> {
+    const query = `
+      INSERT INTO posts (title, content, user_id)
+      VALUES ($1, $2, $3)
+      RETURNING *
+    `;
+
+    const result = await pool.query(query, [
+      post.title,
+      post.content,
+      post.user_id,
+    ]);
+
+    return result.rows[0];
+  }
+
+  static async findAll(): Promise<Post[]> {
+    const query = `
+      SELECT p.*, u.name as author_name
+      FROM posts p
+      JOIN users u ON p.user_id = u.id
+      ORDER BY p.created_at DESC
+    `;
+
+    const result = await pool.query(query);
+    return result.rows;
+  }
+
+  static async findById(id: number): Promise<Post | null> {
+    const query = `
+      SELECT p.*, u.name as author_name
+      FROM posts p
+      JOIN users u ON p.user_id = u.id
+      WHERE p.id = $1
+    `;
+
+    const result = await pool.query(query, [id]);
+    return result.rows[0] || null;
+  }
+
+  static async update(id: number, post: Partial<Post>): Promise<Post | null> {
+    const query = `
+      UPDATE posts
+      SET title = COALESCE($1, title),
+          content = COALESCE($2, content)
+      WHERE id = $3
+      RETURNING *
+    `;
+
+    const result = await pool.query(query, [post.title, post.content, id]);
+    return result.rows[0] || null;
+  }
+
+  static async delete(id: number): Promise<boolean> {
+    const query = 'DELETE FROM posts WHERE id = $1';
+    const result = await pool.query(query, [id]);
+    return result.rowCount !== null && result.rowCount > 0;
+  }
+}
+```
+
+## Middleware
+
+### Authentication Middleware
+
+Create `src/middleware/auth.ts`:
+
+```typescript
+import { Request, Response, NextFunction } from 'express';
+import jwt from 'jsonwebtoken';
+
+export interface AuthRequest extends Request {
+  user?: { id: number; email: string };
+}
+
+export const authMiddleware = (
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const token = req.header('Authorization')?.replace('Bearer ', '');
+
+    if (!token) {
+      return res.status(401).json({ error: 'Access denied. No token provided.' });
+    }
+
+    const decoded = jwt.verify(token, process.env.JWT_SECRET!) as {
+      id: number;
+      email: string;
+    };
+
+    req.user = decoded;
+    next();
+  } catch (error) {
+    res.status(401).json({ error: 'Invalid token.' });
+  }
+};
+```
+
+### Error Handler
+
+Create `src/middleware/errorHandler.ts`:
+
+```typescript
+import { Request, Response, NextFunction } from 'express';
+
+export const errorHandler = (
+  err: Error,
+  req: Request,
+  res: Response,
+  next: NextFunction
+) => {
+  console.error(err.stack);
+
+  res.status(500).json({
+    error: 'Something went wrong!',
+    message: process.env.NODE_ENV === 'development' ? err.message : undefined,
+  });
+};
+```
+
+## Controllers
+
+### Auth Controller
+
+Create `src/controllers/authController.ts`:
+
+```typescript
+import { Request, Response } from 'express';
+import jwt from 'jsonwebtoken';
+import { UserModel } from '../models/User';
+
+export const register = async (req: Request, res: Response) => {
+  try {
+    const { name, email, password } = req.body;
+
+    // Validation
+    if (!name || !email || !password) {
+      return res.status(400).json({ error: 'All fields are required' });
+    }
+
+    // Check if user exists
+    const existingUser = await UserModel.findByEmail(email);
+    if (existingUser) {
+      return res.status(400).json({ error: 'User already exists' });
+    }
+
+    // Create user
+    const user = await UserModel.create({ name, email, password });
+
+    // Generate token
+    const token = jwt.sign(
+      { id: user.id, email: user.email },
+      process.env.JWT_SECRET!,
+      { expiresIn: '7d' }
+    );
+
+    res.status(201).json({
+      user: {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+      },
+      token,
+    });
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: 'Server error' });
+  }
+};
+
+export const login = async (req: Request, res: Response) => {
+  try {
+    const { email, password } = req.body;
+
+    if (!email || !password) {
+      return res.status(400).json({ error: 'Email and password are required' });
+    }
+
+    const user = await UserModel.findByEmail(email);
+    if (!user) {
+      return res.status(401).json({ error: 'Invalid credentials' });
+    }
+
+    const isValidPassword = await UserModel.comparePassword(
+      password,
+      user.password
+    );
+
+    if (!isValidPassword) {
+      return res.status(401).json({ error: 'Invalid credentials' });
+    }
+
+    const token = jwt.sign(
+      { id: user.id, email: user.email },
+      process.env.JWT_SECRET!,
+      { expiresIn: '7d' }
+    );
+
+    res.json({
+      user: {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+      },
+      token,
+    });
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: 'Server error' });
+  }
+};
+```
+
+## Routes
+
+### Auth Routes
+
+Create `src/routes/auth.ts`:
+
+```typescript
+import { Router } from 'express';
+import { register, login } from '../controllers/authController';
+
+const router = Router();
+
+router.post('/register', register);
+router.post('/login', login);
+
+export default router;
+```
+
+### Post Routes
+
+Create `src/routes/posts.ts`:
+
+```typescript
+import { Router } from 'express';
+import { authMiddleware, AuthRequest } from '../middleware/auth';
+import { PostModel } from '../models/Post';
+
+const router = Router();
+
+// Get all posts
+router.get('/', async (req, res) => {
+  try {
+    const posts = await PostModel.findAll();
+    res.json(posts);
+  } catch (error) {
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// Get single post
+router.get('/:id', async (req, res) => {
+  try {
+    const post = await PostModel.findById(parseInt(req.params.id));
+    if (!post) {
+      return res.status(404).json({ error: 'Post not found' });
+    }
+    res.json(post);
+  } catch (error) {
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// Create post (protected)
+router.post('/', authMiddleware, async (req: AuthRequest, res) => {
+  try {
+    const { title, content } = req.body;
+
+    if (!title) {
+      return res.status(400).json({ error: 'Title is required' });
+    }
+
+    const post = await PostModel.create({
+      title,
+      content,
+      user_id: req.user!.id,
+    });
+
+    res.status(201).json(post);
+  } catch (error) {
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// Update post (protected)
+router.put('/:id', authMiddleware, async (req: AuthRequest, res) => {
+  try {
+    const post = await PostModel.update(parseInt(req.params.id), req.body);
+    if (!post) {
+      return res.status(404).json({ error: 'Post not found' });
+    }
+    res.json(post);
+  } catch (error) {
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// Delete post (protected)
+router.delete('/:id', authMiddleware, async (req, res) => {
+  try {
+    const deleted = await PostModel.delete(parseInt(req.params.id));
+    if (!deleted) {
+      return res.status(404).json({ error: 'Post not found' });
+    }
+    res.status(204).send();
+  } catch (error) {
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+export default router;
+```
+
+## Server Setup
+
+Create `src/server.ts`:
+
+```typescript
+import express from 'express';
+import dotenv from 'dotenv';
+import authRoutes from './routes/auth';
+import postRoutes from './routes/posts';
+import { errorHandler } from './middleware/errorHandler';
+
+dotenv.config();
+
+const app = express();
+const PORT = process.env.PORT || 3000;
+
+// Middleware
+app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
+
+// Routes
+app.use('/api/auth', authRoutes);
+app.use('/api/posts', postRoutes);
+
+// Error handler
+app.use(errorHandler);
+
+app.listen(PORT, () => {
+  console.log(`Server running on port ${PORT}`);
+});
+```
+
+## Environment Variables
+
+Create `.env`:
+
+```
+PORT=3000
+DB_HOST=localhost
+DB_PORT=5432
+DB_NAME=api_db
+DB_USER=postgres
+DB_PASSWORD=your_password
+JWT_SECRET=your_super_secret_key_change_this
+NODE_ENV=development
+```
+
+## Package.json Scripts
+
+```json
+{
+  "scripts": {
+    "dev": "nodemon src/server.ts",
+    "build": "tsc",
+    "start": "node dist/server.js"
+  }
+}
+```
+
+## Testing dengan Postman
+
+### Register User
+
+```
+POST http://localhost:3000/api/auth/register
+Content-Type: application/json
+
+{
+  "name": "John Doe",
+  "email": "john@example.com",
+  "password": "password123"
+}
+```
+
+### Login
+
+```
+POST http://localhost:3000/api/auth/login
+Content-Type: application/json
+
+{
+  "email": "john@example.com",
+  "password": "password123"
+}
+```
+
+### Create Post (with token)
+
+```
+POST http://localhost:3000/api/posts
+Authorization: Bearer your_jwt_token
+Content-Type: application/json
+
+{
+  "title": "My First Post",
+  "content": "This is the content"
+}
+```
+
+## Best Practices
+
+<Callout type="success" title="Best Practices">
+1. **Environment Variables**: Jangan hardcode sensitive data
+2. **Input Validation**: Selalu validate user input
+3. **Error Handling**: Implement proper error handling
+4. **Security**: Use helmet, cors, rate limiting
+5. **Logging**: Implement proper logging system
+</Callout>
+
+## Kesimpulan
+
+Kamu sekarang sudah memiliki REST API yang production-ready dengan:
+
+- Authentication dengan JWT
+- CRUD operations
+- PostgreSQL database
+- Error handling
+- TypeScript untuk type safety
+
+## Next Steps
+
+- Add input validation dengan Joi atau Zod
+- Implement rate limiting
+- Add pagination untuk list endpoints
+- Setup logging dengan Winston
+- Add unit dan integration tests
+- Deploy ke production
+
+Happy coding!

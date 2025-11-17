@@ -1,0 +1,453 @@
+---
+title: "Authentication & Authorization dengan JWT di Node.js"
+description: "Implementasi lengkap sistem authentication dan authorization menggunakan JSON Web Tokens di Node.js"
+date: "2025-01-10"
+category: "nodejs"
+tags: ["nodejs", "jwt", "authentication", "security", "express"]
+author: "Rochiyat"
+readingTime: "12 min"
+difficulty: "intermediate"
+featured: false
+image: "/images/nodejs-jwt.jpg"
+---
+
+## Overview
+
+JSON Web Tokens (JWT) adalah standard untuk membuat access tokens yang memungkinkan transfer informasi secara aman antara parties. Tutorial ini akan mengajarkan implementasi authentication dan authorization dengan JWT di Node.js.
+
+<Callout type="info">
+JWT terdiri dari tiga bagian: Header, Payload, dan Signature yang di-encode dalam Base64 dan dipisahkan oleh titik (.).
+</Callout>
+
+## Install Dependencies
+
+```bash
+npm install jsonwebtoken bcryptjs express-validator
+npm install -D @types/jsonwebtoken @types/bcryptjs
+```
+
+## JWT Structure
+
+```typescript
+// Header
+{
+  "alg": "HS256",
+  "typ": "JWT"
+}
+
+// Payload
+{
+  "userId": "123",
+  "email": "user@example.com",
+  "role": "admin",
+  "iat": 1516239022,
+  "exp": 1516242622
+}
+
+// Signature
+HMACSHA256(
+  base64UrlEncode(header) + "." +
+  base64UrlEncode(payload),
+  secret
+)
+```
+
+## JWT Helper Functions
+
+Create `src/utils/jwt.ts`:
+
+```typescript
+import jwt from 'jsonwebtoken';
+
+const JWT_SECRET = process.env.JWT_SECRET || 'your-secret-key';
+const JWT_REFRESH_SECRET = process.env.JWT_REFRESH_SECRET || 'refresh-secret';
+
+export interface TokenPayload {
+  userId: string;
+  email: string;
+  role: string;
+}
+
+export const generateAccessToken = (payload: TokenPayload): string => {
+  return jwt.sign(payload, JWT_SECRET, {
+    expiresIn: '15m', // Short-lived
+  });
+};
+
+export const generateRefreshToken = (payload: TokenPayload): string => {
+  return jwt.sign(payload, JWT_REFRESH_SECRET, {
+    expiresIn: '7d', // Long-lived
+  });
+};
+
+export const verifyAccessToken = (token: string): TokenPayload => {
+  return jwt.verify(token, JWT_SECRET) as TokenPayload;
+};
+
+export const verifyRefreshToken = (token: string): TokenPayload => {
+  return jwt.verify(token, JWT_REFRESH_SECRET) as TokenPayload;
+};
+```
+
+## Auth Middleware dengan Role-Based Access Control
+
+```typescript
+import { Request, Response, NextFunction } from 'express';
+import { verifyAccessToken, TokenPayload } from '../utils/jwt';
+
+export interface AuthRequest extends Request {
+  user?: TokenPayload;
+}
+
+export const authenticate = (
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const authHeader = req.headers.authorization;
+
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return res.status(401).json({
+        error: 'Access token required',
+      });
+    }
+
+    const token = authHeader.split(' ')[1];
+    const payload = verifyAccessToken(token);
+
+    req.user = payload;
+    next();
+  } catch (error) {
+    if (error instanceof jwt.TokenExpiredError) {
+      return res.status(401).json({
+        error: 'Token expired',
+        code: 'TOKEN_EXPIRED',
+      });
+    }
+
+    if (error instanceof jwt.JsonWebTokenError) {
+      return res.status(401).json({
+        error: 'Invalid token',
+      });
+    }
+
+    next(error);
+  }
+};
+
+// Role-based authorization middleware
+export const authorize = (...roles: string[]) => {
+  return (req: AuthRequest, res: Response, next: NextFunction) => {
+    if (!req.user) {
+      return res.status(401).json({
+        error: 'Unauthorized',
+      });
+    }
+
+    if (!roles.includes(req.user.role)) {
+      return res.status(403).json({
+        error: 'Forbidden: Insufficient permissions',
+      });
+    }
+
+    next();
+  };
+};
+```
+
+## Refresh Token Implementation
+
+```typescript
+import { Router } from 'express';
+import {
+  generateAccessToken,
+  generateRefreshToken,
+  verifyRefreshToken,
+} from '../utils/jwt';
+
+const router = Router();
+
+// Store refresh tokens (in production, use Redis or database)
+const refreshTokens: Set<string> = new Set();
+
+router.post('/login', async (req, res) => {
+  try {
+    const { email, password } = req.body;
+
+    // Validate credentials (implement your own logic)
+    const user = await validateCredentials(email, password);
+
+    if (!user) {
+      return res.status(401).json({ error: 'Invalid credentials' });
+    }
+
+    const payload = {
+      userId: user.id,
+      email: user.email,
+      role: user.role,
+    };
+
+    const accessToken = generateAccessToken(payload);
+    const refreshToken = generateRefreshToken(payload);
+
+    // Store refresh token
+    refreshTokens.add(refreshToken);
+
+    res.json({
+      accessToken,
+      refreshToken,
+      expiresIn: 900, // 15 minutes in seconds
+    });
+  } catch (error) {
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+router.post('/refresh', async (req, res) => {
+  try {
+    const { refreshToken } = req.body;
+
+    if (!refreshToken) {
+      return res.status(400).json({ error: 'Refresh token required' });
+    }
+
+    if (!refreshTokens.has(refreshToken)) {
+      return res.status(401).json({ error: 'Invalid refresh token' });
+    }
+
+    const payload = verifyRefreshToken(refreshToken);
+
+    const newAccessToken = generateAccessToken({
+      userId: payload.userId,
+      email: payload.email,
+      role: payload.role,
+    });
+
+    res.json({
+      accessToken: newAccessToken,
+      expiresIn: 900,
+    });
+  } catch (error) {
+    res.status(401).json({ error: 'Invalid or expired refresh token' });
+  }
+});
+
+router.post('/logout', async (req, res) => {
+  const { refreshToken } = req.body;
+
+  if (refreshToken) {
+    refreshTokens.delete(refreshToken);
+  }
+
+  res.status(204).send();
+});
+
+export default router;
+```
+
+## Protected Routes dengan Authorization
+
+```typescript
+import { Router } from 'express';
+import { authenticate, authorize } from '../middleware/auth';
+
+const router = Router();
+
+// Public route
+router.get('/public', (req, res) => {
+  res.json({ message: 'This is public' });
+});
+
+// Protected route (any authenticated user)
+router.get('/protected', authenticate, (req, res) => {
+  res.json({
+    message: 'This is protected',
+    user: req.user,
+  });
+});
+
+// Admin only route
+router.get('/admin', authenticate, authorize('admin'), (req, res) => {
+  res.json({
+    message: 'Admin access only',
+    user: req.user,
+  });
+});
+
+// Multiple roles allowed
+router.get(
+  '/moderator',
+  authenticate,
+  authorize('admin', 'moderator'),
+  (req, res) => {
+    res.json({
+      message: 'Admin or Moderator access',
+      user: req.user,
+    });
+  }
+);
+
+export default router;
+```
+
+## Password Hashing dengan Bcrypt
+
+```typescript
+import bcrypt from 'bcryptjs';
+
+export const hashPassword = async (password: string): Promise<string> => {
+  const salt = await bcrypt.genSalt(10);
+  return await bcrypt.hash(password, salt);
+};
+
+export const comparePassword = async (
+  password: string,
+  hash: string
+): Promise<boolean> => {
+  return await bcrypt.compare(password, hash);
+};
+```
+
+## Input Validation
+
+```typescript
+import { body, validationResult } from 'express-validator';
+import { Request, Response, NextFunction } from 'express';
+
+export const validateRegistration = [
+  body('email').isEmail().normalizeEmail(),
+  body('password')
+    .isLength({ min: 8 })
+    .matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/)
+    .withMessage(
+      'Password must contain uppercase, lowercase, and number'
+    ),
+  body('name').trim().isLength({ min: 2 }),
+
+  (req: Request, res: Response, next: NextFunction) => {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) {
+      return res.status(400).json({ errors: errors.array() });
+    }
+    next();
+  },
+];
+```
+
+## Security Best Practices
+
+<Callout type="warning" title="Security Considerations">
+1. **Never** expose JWT secret in code
+2. Use HTTPS in production
+3. Implement rate limiting
+4. Set proper token expiration
+5. Store refresh tokens securely
+6. Implement token blacklisting
+7. Use strong password hashing
+</Callout>
+
+## Token Storage di Client
+
+### LocalStorage (NOT Recommended untuk sensitive data)
+
+```javascript
+// Store tokens
+localStorage.setItem('accessToken', token);
+localStorage.setItem('refreshToken', refreshToken);
+
+// Retrieve token
+const token = localStorage.getItem('accessToken');
+```
+
+### HttpOnly Cookies (Recommended)
+
+```typescript
+res.cookie('refreshToken', refreshToken, {
+  httpOnly: true,
+  secure: process.env.NODE_ENV === 'production',
+  sameSite: 'strict',
+  maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
+});
+```
+
+## Error Handling
+
+```typescript
+export class AuthError extends Error {
+  constructor(
+    message: string,
+    public statusCode: number = 401
+  ) {
+    super(message);
+    this.name = 'AuthError';
+  }
+}
+
+export const authErrorHandler = (
+  err: Error,
+  req: Request,
+  res: Response,
+  next: NextFunction
+) => {
+  if (err instanceof AuthError) {
+    return res.status(err.statusCode).json({
+      error: err.message,
+    });
+  }
+
+  next(err);
+};
+```
+
+## Testing Authentication
+
+```typescript
+import request from 'supertest';
+import app from '../app';
+
+describe('Authentication', () => {
+  it('should login with valid credentials', async () => {
+    const res = await request(app)
+      .post('/api/auth/login')
+      .send({
+        email: 'test@example.com',
+        password: 'Password123',
+      });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toHaveProperty('accessToken');
+    expect(res.body).toHaveProperty('refreshToken');
+  });
+
+  it('should reject invalid credentials', async () => {
+    const res = await request(app)
+      .post('/api/auth/login')
+      .send({
+        email: 'test@example.com',
+        password: 'wrong_password',
+      });
+
+    expect(res.status).toBe(401);
+  });
+});
+```
+
+## Kesimpulan
+
+JWT authentication memberikan cara yang secure dan stateless untuk authentication. Key points:
+
+- Use access tokens (short-lived) dan refresh tokens (long-lived)
+- Implement proper RBAC (Role-Based Access Control)
+- Always validate and sanitize input
+- Store tokens securely
+- Implement proper error handling
+- Use HTTPS in production
+
+## Resources
+
+- [JWT.io](https://jwt.io) - JWT Debugger
+- [OWASP Authentication Cheatsheet](https://cheatsheetseries.owasp.org)
+- [Node.js Security Best Practices](https://nodejs.org/en/docs/guides/security)
+
+Happy secure coding!

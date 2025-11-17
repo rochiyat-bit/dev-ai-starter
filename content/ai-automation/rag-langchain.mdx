@@ -1,0 +1,81 @@
+---
+title: "RAG (Retrieval Augmented Generation) dengan LangChain"
+description: "Implementasi RAG untuk membuat AI yang bisa menjawab pertanyaan berdasarkan dokumen kamu sendiri"
+date: "2025-01-06"
+category: "ai-automation"
+tags: ["ai", "rag", "langchain", "vector-database", "embeddings"]
+author: "Rochiyat"
+readingTime: "22 min"
+difficulty: "advanced"
+featured: false
+image: "/images/rag-langchain.jpg"
+---
+
+## Overview
+
+RAG (Retrieval Augmented Generation) adalah teknik untuk membuat LLM yang bisa mengakses dan menjawab pertanyaan dari knowledge base kamu sendiri.
+
+## Install Dependencies
+
+\`\`\`bash
+npm install langchain @langchain/openai chromadb
+\`\`\`
+
+## Document Loading
+
+\`\`\`typescript
+import { PDFLoader } from 'langchain/document_loaders/fs/pdf';
+import { RecursiveCharacterTextSplitter } from 'langchain/text_splitter';
+
+async function loadDocuments(filePath: string) {
+  const loader = new PDFLoader(filePath);
+  const docs = await loader.load();
+
+  const splitter = new RecursiveCharacterTextSplitter({
+    chunkSize: 1000,
+    chunkOverlap: 200,
+  });
+
+  return await splitter.splitDocuments(docs);
+}
+\`\`\`
+
+## Vector Store
+
+\`\`\`typescript
+import { OpenAIEmbeddings } from '@langchain/openai';
+import { Chroma } from '@langchain/community/vectorstores/chroma';
+
+async function createVectorStore(documents: Document[]) {
+  const embeddings = new OpenAIEmbeddings();
+
+  return await Chroma.fromDocuments(documents, embeddings, {
+    collectionName: 'my-docs',
+  });
+}
+\`\`\`
+
+## RAG Chain
+
+\`\`\`typescript
+import { RetrievalQAChain } from 'langchain/chains';
+import { ChatOpenAI } from '@langchain/openai';
+
+async function createRAGChain(vectorStore: Chroma) {
+  const model = new ChatOpenAI({
+    modelName: 'gpt-4',
+    temperature: 0,
+  });
+
+  return RetrievalQAChain.fromLLM(model, vectorStore.asRetriever());
+}
+
+// Query
+const answer = await chain.call({
+  query: 'What is the main topic of the document?',
+});
+\`\`\`
+
+## Kesimpulan
+
+RAG memungkinkan LLM untuk mengakses dan memahami dokumen kamu, perfect untuk Q&A systems, documentation search, dan knowledge management!

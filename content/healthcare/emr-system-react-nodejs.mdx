@@ -1,0 +1,257 @@
+---
+title: "Membangun Electronic Medical Record (EMR) System dengan React & Node.js"
+description: "Tutorial lengkap membuat sistem rekam medis elektronik dengan React, Node.js, dan best practices untuk healthcare applications"
+date: "2025-01-13"
+category: "healthcare"
+tags: ["healthcare", "emr", "react", "nodejs", "medical"]
+author: "Rochiyat"
+readingTime: "25 min"
+difficulty: "advanced"
+featured: true
+image: "/images/emr-system.jpg"
+---
+
+## Overview
+
+Electronic Medical Record (EMR) system adalah aplikasi kritikal dalam dunia kesehatan modern. Tutorial ini akan memandu kamu membangun EMR system yang aman, scalable, dan compliant dengan standard healthcare.
+
+<Callout type="warning" title="Healthcare Compliance">
+EMR systems harus compliant dengan regulasi seperti HIPAA (US), GDPR (EU), dan standard keamanan data kesehatan lainnya.
+</Callout>
+
+## Fitur Utama EMR
+
+- Patient registration dan demographics
+- Medical history recording
+- Diagnosis dan treatment plans
+- Prescription management
+- Lab results integration
+- Role-based access control
+- Audit logging
+- Data encryption
+
+## Tech Stack
+
+```yaml
+Frontend:
+  - React 18 dengan TypeScript
+  - Material-UI untuk components
+  - Redux Toolkit untuk state management
+  - React Query untuk data fetching
+
+Backend:
+  - Node.js dengan Express
+  - PostgreSQL untuk relational data
+  - MongoDB untuk unstructured data
+  - Redis untuk caching dan sessions
+
+Security:
+  - JWT authentication
+  - AES-256 encryption for sensitive data
+  - HTTPS/TLS
+  - RBAC (Role-Based Access Control)
+```
+
+## Database Schema
+
+```sql
+-- Patients table
+CREATE TABLE patients (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  mrn VARCHAR(20) UNIQUE NOT NULL, -- Medical Record Number
+  first_name VARCHAR(100) NOT NULL,
+  last_name VARCHAR(100) NOT NULL,
+  date_of_birth DATE NOT NULL,
+  gender VARCHAR(10),
+  phone VARCHAR(20),
+  email VARCHAR(100),
+  address TEXT,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Medical records
+CREATE TABLE medical_records (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  patient_id UUID REFERENCES patients(id),
+  doctor_id UUID REFERENCES users(id),
+  visit_date TIMESTAMP NOT NULL,
+  chief_complaint TEXT,
+  diagnosis TEXT,
+  treatment_plan TEXT,
+  notes TEXT,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Prescriptions
+CREATE TABLE prescriptions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  medical_record_id UUID REFERENCES medical_records(id),
+  medication_name VARCHAR(200) NOT NULL,
+  dosage VARCHAR(100),
+  frequency VARCHAR(100),
+  duration VARCHAR(100),
+  instructions TEXT,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+```
+
+## Patient Registration Component
+
+```tsx
+import React from 'react';
+import { useForm } from 'react-hook-form';
+import { z } from 'zod';
+import { zodResolver } from '@hookform/resolvers/zod';
+
+const patientSchema = z.object({
+  firstName: z.string().min(2),
+  lastName: z.string().min(2),
+  dateOfBirth: z.string(),
+  gender: z.enum(['male', 'female', 'other']),
+  phone: z.string().regex(/^[\d\s()-]+$/),
+  email: z.string().email(),
+  address: z.string(),
+});
+
+type PatientFormData = z.infer<typeof patientSchema>;
+
+export const PatientRegistration: React.FC = () => {
+  const {
+    register,
+    handleSubmit,
+    formState: { errors },
+  } = useForm<PatientFormData>({
+    resolver: zodResolver(patientSchema),
+  });
+
+  const onSubmit = async (data: PatientFormData) => {
+    try {
+      const response = await fetch('/api/patients', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+      });
+
+      if (response.ok) {
+        alert('Patient registered successfully');
+      }
+    } catch (error) {
+      console.error('Registration failed:', error);
+    }
+  };
+
+  return (
+    <form onSubmit={handleSubmit(onSubmit)}>
+      <input {...register('firstName')} placeholder="First Name" />
+      {errors.firstName && <span>{errors.firstName.message}</span>}
+
+      <input {...register('lastName')} placeholder="Last Name" />
+      <input type="date" {...register('dateOfBirth')} />
+      <select {...register('gender')}>
+        <option value="male">Male</option>
+        <option value="female">Female</option>
+        <option value="other">Other</option>
+      </select>
+
+      <button type="submit">Register Patient</button>
+    </form>
+  );
+};
+```
+
+## Audit Logging
+
+```typescript
+import { Request } from 'express';
+
+interface AuditLog {
+  userId: string;
+  action: string;
+  resource: string;
+  resourceId?: string;
+  changes?: any;
+  ipAddress: string;
+  userAgent: string;
+  timestamp: Date;
+}
+
+export const createAuditLog = async (
+  req: Request,
+  action: string,
+  resource: string,
+  resourceId?: string,
+  changes?: any
+) => {
+  const auditLog: AuditLog = {
+    userId: req.user?.id,
+    action,
+    resource,
+    resourceId,
+    changes,
+    ipAddress: req.ip,
+    userAgent: req.get('user-agent') || '',
+    timestamp: new Date(),
+  };
+
+  await db.auditLogs.create(auditLog);
+};
+```
+
+## Data Encryption
+
+```typescript
+import crypto from 'crypto';
+
+const ENCRYPTION_KEY = process.env.ENCRYPTION_KEY!;
+const IV_LENGTH = 16;
+
+export const encrypt = (text: string): string => {
+  const iv = crypto.randomBytes(IV_LENGTH);
+  const cipher = crypto.createCipheriv(
+    'aes-256-cbc',
+    Buffer.from(ENCRYPTION_KEY),
+    iv
+  );
+  let encrypted = cipher.update(text);
+  encrypted = Buffer.concat([encrypted, cipher.final()]);
+  return iv.toString('hex') + ':' + encrypted.toString('hex');
+};
+
+export const decrypt = (text: string): string => {
+  const parts = text.split(':');
+  const iv = Buffer.from(parts[0], 'hex');
+  const encryptedText = Buffer.from(parts[1], 'hex');
+  const decipher = crypto.createDecipheriv(
+    'aes-256-cbc',
+    Buffer.from(ENCRYPTION_KEY),
+    iv
+  );
+  let decrypted = decipher.update(encryptedText);
+  decrypted = Buffer.concat([decrypted, decipher.final()]);
+  return decrypted.toString();
+};
+```
+
+## Security Best Practices
+
+<Callout type="success">
+1. Encrypt all PHI (Protected Health Information)
+2. Implement comprehensive audit logging
+3. Use RBAC untuk access control
+4. Regular security audits
+5. Data backup dan disaster recovery
+6. Comply dengan healthcare regulations
+</Callout>
+
+## Kesimpulan
+
+EMR system membutuhkan perhatian khusus pada security, compliance, dan data integrity. Key takeaways:
+
+- Always encrypt sensitive medical data
+- Implement comprehensive audit logging
+- Follow healthcare regulations
+- Use proper access control
+- Regular security audits
+
+Happy healthcare coding!

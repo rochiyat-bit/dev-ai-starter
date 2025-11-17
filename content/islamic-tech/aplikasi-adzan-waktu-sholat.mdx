@@ -1,0 +1,137 @@
+---
+title: "Membuat Aplikasi Adzan & Waktu Sholat Akurat"
+description: "Tutorial membuat aplikasi adzan dan waktu sholat dengan kalkulasi akurat menggunakan algoritma astronomi"
+date: "2025-01-11"
+category: "islamic-tech"
+tags: ["islamic", "prayer-times", "mobile", "flutter", "adhan"]
+author: "Rochiyat"
+readingTime: "15 min"
+difficulty: "intermediate"
+featured: true
+image: "/images/prayer-times-app.jpg"
+---
+
+## Overview
+
+Aplikasi adzan dan waktu sholat adalah salah satu aplikasi paling penting bagi umat Muslim. Tutorial ini akan mengajarkan cara membuat aplikasi dengan kalkulasi waktu sholat yang akurat.
+
+<Callout type="info">
+Waktu sholat dihitung berdasarkan posisi matahari menggunakan algoritma astronomi yang kompleks.
+</Callout>
+
+## Metode Kalkulasi
+
+Ada beberapa metode kalkulasi waktu sholat:
+- **MWL** (Muslim World League)
+- **ISNA** (Islamic Society of North America)
+- **Egypt** (Egyptian General Authority)
+- **Makkah** (Umm Al-Qura University, Makkah)
+
+## Install Dependencies
+
+\`\`\`bash
+flutter pub add adhan geolocator intl
+\`\`\`
+
+## Kalkulasi Waktu Sholat
+
+\`\`\`dart
+import 'package:adhan/adhan.dart';
+
+class PrayerTimesService {
+  static PrayerTimes calculate(double latitude, double longitude) {
+    final coordinates = Coordinates(latitude, longitude);
+    final params = CalculationMethod.muslim_world_league.getParameters();
+    params.madhab = Madhab.shafi;
+
+    final prayerTimes = PrayerTimes.today(coordinates, params);
+
+    return prayerTimes;
+  }
+
+  static String getNextPrayer(PrayerTimes times) {
+    final now = DateTime.now();
+
+    if (now.isBefore(times.fajr)) return 'Fajr';
+    if (now.isBefore(times.sunrise)) return 'Sunrise';
+    if (now.isBefore(times.dhuhr)) return 'Dhuhr';
+    if (now.isBefore(times.asr)) return 'Asr';
+    if (now.isBefore(times.maghrib)) return 'Maghrib';
+    if (now.isBefore(times.isha)) return 'Isha';
+
+    return 'Fajr'; // Next day
+  }
+}
+\`\`\`
+
+## UI untuk Menampilkan Waktu Sholat
+
+\`\`\`dart
+class PrayerTimesWidget extends StatelessWidget {
+  final PrayerTimes prayerTimes;
+
+  const PrayerTimesWidget({required this.prayerTimes});
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        _buildPrayerTime('Fajr', prayerTimes.fajr),
+        _buildPrayerTime('Sunrise', prayerTimes.sunrise),
+        _buildPrayerTime('Dhuhr', prayerTimes.dhuhr),
+        _buildPrayerTime('Asr', prayerTimes.asr),
+        _buildPrayerTime('Maghrib', prayerTimes.maghrib),
+        _buildPrayerTime('Isha', prayerTimes.isha),
+      ],
+    );
+  }
+
+  Widget _buildPrayerTime(String name, DateTime time) {
+    return ListTile(
+      title: Text(name),
+      trailing: Text(DateFormat('HH:mm').format(time)),
+    );
+  }
+}
+\`\`\`
+
+## Notifikasi Adzan
+
+\`\`\`dart
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+
+class AdhanNotificationService {
+  static Future<void> scheduleAdhan(DateTime time, String prayerName) async {
+    final notificationPlugin = FlutterLocalNotificationsPlugin();
+
+    await notificationPlugin.zonedSchedule(
+      0,
+      'Waktu $prayerName',
+      'Sudah masuk waktu sholat $prayerName',
+      tz.TZDateTime.from(time, tz.local),
+      const NotificationDetails(
+        android: AndroidNotificationDetails(
+          'adhan_channel',
+          'Adhan Notifications',
+          importance: Importance.max,
+          priority: Priority.high,
+          sound: RawResourceAndroidNotificationSound('adhan'),
+        ),
+      ),
+      uiLocalNotificationDateInterpretation:
+          UILocalNotificationDateInterpretation.absoluteTime,
+    );
+  }
+}
+\`\`\`
+
+## Kesimpulan
+
+Dengan menggunakan package `adhan`, kamu bisa membuat aplikasi waktu sholat yang akurat dengan berbagai metode kalkulasi. Fitur yang bisa ditambahkan:
+
+- Qibla direction finder
+- Hijri calendar
+- Dua collection
+- Tasbih counter
+
+Semoga bermanfaat!

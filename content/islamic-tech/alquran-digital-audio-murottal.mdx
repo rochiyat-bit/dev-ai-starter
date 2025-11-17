@@ -1,0 +1,107 @@
+---
+title: "Aplikasi Al-Quran Digital dengan Audio Murottal"
+description: "Membuat aplikasi Al-Quran digital lengkap dengan terjemahan, tafsir, dan audio murottal dari berbagai qari"
+date: "2025-01-09"
+category: "islamic-tech"
+tags: ["islamic", "quran", "mobile", "flutter", "audio"]
+author: "Rochiyat"
+readingTime: "20 min"
+difficulty: "intermediate"
+featured: false
+image: "/images/quran-app.jpg"
+---
+
+## Overview
+
+Aplikasi Al-Quran digital adalah salah satu aplikasi yang paling banyak digunakan oleh umat Muslim. Tutorial ini akan membantu kamu membuat aplikasi Quran lengkap dengan fitur modern.
+
+## Fitur Utama
+
+- Mushaf Al-Quran 30 Juz
+- Terjemahan Bahasa Indonesia
+- Tafsir
+- Audio murottal dari berbagai qari
+- Bookmark ayat favorit
+- Search ayat
+- Tajwid highlighting
+
+## API Resources
+
+Gunakan API gratis untuk data Quran:
+- **API Al-Quran**: https://api.alquran.cloud
+- **Quran.com API**: https://api.quran.com
+
+## Data Model
+
+\`\`\`dart
+class Surah {
+  final int number;
+  final String name;
+  final String englishName;
+  final int numberOfAyahs;
+  final String revelationType;
+
+  Surah({
+    required this.number,
+    required this.name,
+    required this.englishName,
+    required this.numberOfAyahs,
+    required this.revelationType,
+  });
+}
+
+class Ayah {
+  final int number;
+  final String text;
+  final String translation;
+  final int surah;
+  final int numberInSurah;
+
+  Ayah({
+    required this.number,
+    required this.text,
+    required this.translation,
+    required this.surah,
+    required this.numberInSurah,
+  });
+}
+\`\`\`
+
+## Audio Player Integration
+
+\`\`\`dart
+import 'package:just_audio/just_audio.dart';
+
+class QuranAudioPlayer {
+  final AudioPlayer _player = AudioPlayer();
+
+  Future<void> playAyah(int surahNumber, int ayahNumber, String qari) async {
+    final url = 'https://cdn.alquran.cloud/media/audio/ayah/$qari/$surahNumber:$ayahNumber';
+
+    try {
+      await _player.setUrl(url);
+      await _player.play();
+    } catch (e) {
+      print('Error playing audio: $e');
+    }
+  }
+
+  Future<void> pause() async {
+    await _player.pause();
+  }
+
+  Future<void> stop() async {
+    await _player.stop();
+  }
+
+  void dispose() {
+    _player.dispose();
+  }
+}
+\`\`\`
+
+## Kesimpulan
+
+Aplikasi Quran digital dapat menjadi media untuk belajar dan mendekatkan diri kepada Allah. Pastikan data yang digunakan akurat dan terverifikasi.
+
+Barakallahu fiikum!

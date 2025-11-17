@@ -1,0 +1,806 @@
+---
+title: "Implementasi Clean Architecture di Flutter"
+description: "Pelajari cara mengimplementasikan Clean Architecture di Flutter untuk membuat aplikasi yang scalable, maintainable, dan testable"
+date: "2025-01-12"
+category: "flutter"
+tags: ["flutter", "clean-architecture", "best-practices", "dart", "design-patterns"]
+author: "Rochiyat"
+readingTime: "20 min"
+difficulty: "intermediate"
+featured: true
+image: "/images/flutter-clean-architecture.jpg"
+---
+
+## Overview
+
+Clean Architecture adalah pendekatan dalam software development yang memisahkan code menjadi layer-layer yang independen dan mudah di-maintain. Dalam tutorial ini, kita akan belajar mengimplementasikan Clean Architecture di Flutter.
+
+<Callout type="info" title="Apa itu Clean Architecture?">
+Clean Architecture adalah pattern yang diperkenalkan oleh Robert C. Martin (Uncle Bob) yang memisahkan concerns dalam aplikasi menjadi layer-layer yang terpisah dan independent.
+</Callout>
+
+## Mengapa Clean Architecture?
+
+### Keuntungan
+
+- **Maintainability**: Code yang terorganisir dengan baik
+- **Testability**: Mudah untuk menulis unit tests
+- **Scalability**: Mudah untuk menambah fitur baru
+- **Independence**: Business logic terpisah dari framework
+- **Flexibility**: Mudah untuk mengganti dependencies
+
+### Layer-layer dalam Clean Architecture
+
+1. **Presentation Layer** - UI dan State Management
+2. **Domain Layer** - Business Logic dan Entities
+3. **Data Layer** - Data Sources dan Repositories
+
+## Project Structure
+
+```
+lib/
+├── core/
+│   ├── error/
+│   ├── network/
+│   ├── usecases/
+│   └── utils/
+├── features/
+│   └── user/
+│       ├── data/
+│       │   ├── datasources/
+│       │   ├── models/
+│       │   └── repositories/
+│       ├── domain/
+│       │   ├── entities/
+│       │   ├── repositories/
+│       │   └── usecases/
+│       └── presentation/
+│           ├── bloc/
+│           ├── pages/
+│           └── widgets/
+└── main.dart
+```
+
+## Setup Dependencies
+
+Tambahkan dependencies berikut di `pubspec.yaml`:
+
+```yaml
+dependencies:
+  flutter:
+    sdk: flutter
+  # State Management
+  flutter_bloc: ^8.1.3
+  equatable: ^2.0.5
+
+  # Dependency Injection
+  get_it: ^7.6.4
+
+  # Network
+  dio: ^5.4.0
+  connectivity_plus: ^5.0.2
+
+  # Storage
+  shared_preferences: ^2.2.2
+
+  # Code Generation
+  json_annotation: ^4.8.1
+
+dev_dependencies:
+  # Code Generation
+  json_serializable: ^6.7.1
+  build_runner: ^2.4.7
+
+  # Testing
+  mocktail: ^1.0.1
+```
+
+## Domain Layer
+
+### Entities
+
+Entity adalah model murni tanpa dependencies. Buat file `lib/features/user/domain/entities/user.dart`:
+
+```dart
+import 'package:equatable/equatable.dart';
+
+class User extends Equatable {
+  final int id;
+  final String name;
+  final String email;
+  final String? avatarUrl;
+
+  const User({
+    required this.id,
+    required this.name,
+    required this.email,
+    this.avatarUrl,
+  });
+
+  @override
+  List<Object?> get props => [id, name, email, avatarUrl];
+}
+```
+
+### Repository Interface
+
+Repository interface di domain layer. Buat file `lib/features/user/domain/repositories/user_repository.dart`:
+
+```dart
+import 'package:dartz/dartz.dart';
+import '../../../../core/error/failures.dart';
+import '../entities/user.dart';
+
+abstract class UserRepository {
+  Future<Either<Failure, List<User>>> getUsers();
+  Future<Either<Failure, User>> getUserById(int id);
+  Future<Either<Failure, User>> createUser(User user);
+  Future<Either<Failure, Unit>> deleteUser(int id);
+}
+```
+
+<Callout type="tip">
+Kita menggunakan `Either` dari package `dartz` untuk functional error handling. Left untuk error, Right untuk success.
+</Callout>
+
+### Use Cases
+
+Use case mengandung business logic. Buat file `lib/features/user/domain/usecases/get_users.dart`:
+
+```dart
+import 'package:dartz/dartz.dart';
+import '../../../../core/error/failures.dart';
+import '../../../../core/usecases/usecase.dart';
+import '../entities/user.dart';
+import '../repositories/user_repository.dart';
+
+class GetUsers implements UseCase<List<User>, NoParams> {
+  final UserRepository repository;
+
+  GetUsers(this.repository);
+
+  @override
+  Future<Either<Failure, List<User>>> call(NoParams params) async {
+    return await repository.getUsers();
+  }
+}
+```
+
+Buat base usecase di `lib/core/usecases/usecase.dart`:
+
+```dart
+import 'package:dartz/dartz.dart';
+import 'package:equatable/equatable.dart';
+import '../error/failures.dart';
+
+abstract class UseCase<Type, Params> {
+  Future<Either<Failure, Type>> call(Params params);
+}
+
+class NoParams extends Equatable {
+  @override
+  List<Object> get props => [];
+}
+```
+
+## Data Layer
+
+### Models
+
+Model extends entity dan menambahkan serialization. Buat file `lib/features/user/data/models/user_model.dart`:
+
+```dart
+import 'package:json_annotation/json_annotation.dart';
+import '../../domain/entities/user.dart';
+
+part 'user_model.g.dart';
+
+@JsonSerializable()
+class UserModel extends User {
+  const UserModel({
+    required super.id,
+    required super.name,
+    required super.email,
+    super.avatarUrl,
+  });
+
+  factory UserModel.fromJson(Map<String, dynamic> json) =>
+      _$UserModelFromJson(json);
+
+  Map<String, dynamic> toJson() => _$UserModelToJson(this);
+
+  factory UserModel.fromEntity(User user) {
+    return UserModel(
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      avatarUrl: user.avatarUrl,
+    );
+  }
+}
+```
+
+Generate code dengan:
+
+```bash
+flutter pub run build_runner build --delete-conflicting-outputs
+```
+
+### Data Sources
+
+#### Remote Data Source
+
+Buat file `lib/features/user/data/datasources/user_remote_datasource.dart`:
+
+```dart
+import 'package:dio/dio.dart';
+import '../../../../core/error/exceptions.dart';
+import '../models/user_model.dart';
+
+abstract class UserRemoteDataSource {
+  Future<List<UserModel>> getUsers();
+  Future<UserModel> getUserById(int id);
+  Future<UserModel> createUser(UserModel user);
+  Future<void> deleteUser(int id);
+}
+
+class UserRemoteDataSourceImpl implements UserRemoteDataSource {
+  final Dio dio;
+
+  UserRemoteDataSourceImpl({required this.dio});
+
+  @override
+  Future<List<UserModel>> getUsers() async {
+    try {
+      final response = await dio.get('/users');
+
+      if (response.statusCode == 200) {
+        final List<dynamic> data = response.data;
+        return data.map((json) => UserModel.fromJson(json)).toList();
+      } else {
+        throw ServerException();
+      }
+    } on DioException {
+      throw ServerException();
+    }
+  }
+
+  @override
+  Future<UserModel> getUserById(int id) async {
+    try {
+      final response = await dio.get('/users/$id');
+
+      if (response.statusCode == 200) {
+        return UserModel.fromJson(response.data);
+      } else {
+        throw ServerException();
+      }
+    } on DioException {
+      throw ServerException();
+    }
+  }
+
+  @override
+  Future<UserModel> createUser(UserModel user) async {
+    try {
+      final response = await dio.post(
+        '/users',
+        data: user.toJson(),
+      );
+
+      if (response.statusCode == 201) {
+        return UserModel.fromJson(response.data);
+      } else {
+        throw ServerException();
+      }
+    } on DioException {
+      throw ServerException();
+    }
+  }
+
+  @override
+  Future<void> deleteUser(int id) async {
+    try {
+      final response = await dio.delete('/users/$id');
+
+      if (response.statusCode != 204) {
+        throw ServerException();
+      }
+    } on DioException {
+      throw ServerException();
+    }
+  }
+}
+```
+
+#### Local Data Source
+
+Buat file `lib/features/user/data/datasources/user_local_datasource.dart`:
+
+```dart
+import 'dart:convert';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../../../../core/error/exceptions.dart';
+import '../models/user_model.dart';
+
+abstract class UserLocalDataSource {
+  Future<List<UserModel>> getCachedUsers();
+  Future<void> cacheUsers(List<UserModel> users);
+}
+
+class UserLocalDataSourceImpl implements UserLocalDataSource {
+  final SharedPreferences sharedPreferences;
+
+  UserLocalDataSourceImpl({required this.sharedPreferences});
+
+  static const cachedUsersKey = 'CACHED_USERS';
+
+  @override
+  Future<List<UserModel>> getCachedUsers() {
+    final jsonString = sharedPreferences.getString(cachedUsersKey);
+
+    if (jsonString != null) {
+      final List<dynamic> jsonList = json.decode(jsonString);
+      return Future.value(
+        jsonList.map((json) => UserModel.fromJson(json)).toList(),
+      );
+    } else {
+      throw CacheException();
+    }
+  }
+
+  @override
+  Future<void> cacheUsers(List<UserModel> users) {
+    final jsonList = users.map((user) => user.toJson()).toList();
+    return sharedPreferences.setString(
+      cachedUsersKey,
+      json.encode(jsonList),
+    );
+  }
+}
+```
+
+### Repository Implementation
+
+Buat file `lib/features/user/data/repositories/user_repository_impl.dart`:
+
+```dart
+import 'package:dartz/dartz.dart';
+import '../../../../core/error/exceptions.dart';
+import '../../../../core/error/failures.dart';
+import '../../../../core/network/network_info.dart';
+import '../../domain/entities/user.dart';
+import '../../domain/repositories/user_repository.dart';
+import '../datasources/user_local_datasource.dart';
+import '../datasources/user_remote_datasource.dart';
+import '../models/user_model.dart';
+
+class UserRepositoryImpl implements UserRepository {
+  final UserRemoteDataSource remoteDataSource;
+  final UserLocalDataSource localDataSource;
+  final NetworkInfo networkInfo;
+
+  UserRepositoryImpl({
+    required this.remoteDataSource,
+    required this.localDataSource,
+    required this.networkInfo,
+  });
+
+  @override
+  Future<Either<Failure, List<User>>> getUsers() async {
+    if (await networkInfo.isConnected) {
+      try {
+        final remoteUsers = await remoteDataSource.getUsers();
+        localDataSource.cacheUsers(remoteUsers);
+        return Right(remoteUsers);
+      } on ServerException {
+        return Left(ServerFailure());
+      }
+    } else {
+      try {
+        final localUsers = await localDataSource.getCachedUsers();
+        return Right(localUsers);
+      } on CacheException {
+        return Left(CacheFailure());
+      }
+    }
+  }
+
+  @override
+  Future<Either<Failure, User>> getUserById(int id) async {
+    try {
+      final user = await remoteDataSource.getUserById(id);
+      return Right(user);
+    } on ServerException {
+      return Left(ServerFailure());
+    }
+  }
+
+  @override
+  Future<Either<Failure, User>> createUser(User user) async {
+    try {
+      final userModel = UserModel.fromEntity(user);
+      final createdUser = await remoteDataSource.createUser(userModel);
+      return Right(createdUser);
+    } on ServerException {
+      return Left(ServerFailure());
+    }
+  }
+
+  @override
+  Future<Either<Failure, Unit>> deleteUser(int id) async {
+    try {
+      await remoteDataSource.deleteUser(id);
+      return const Right(unit);
+    } on ServerException {
+      return Left(ServerFailure());
+    }
+  }
+}
+```
+
+## Presentation Layer
+
+### BLoC
+
+Buat file `lib/features/user/presentation/bloc/user_bloc.dart`:
+
+```dart
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:equatable/equatable.dart';
+import '../../../../core/usecases/usecase.dart';
+import '../../domain/entities/user.dart';
+import '../../domain/usecases/get_users.dart';
+
+// Events
+abstract class UserEvent extends Equatable {
+  @override
+  List<Object> get props => [];
+}
+
+class GetUsersEvent extends UserEvent {}
+
+// States
+abstract class UserState extends Equatable {
+  @override
+  List<Object> get props => [];
+}
+
+class UserInitial extends UserState {}
+
+class UserLoading extends UserState {}
+
+class UserLoaded extends UserState {
+  final List<User> users;
+
+  UserLoaded({required this.users});
+
+  @override
+  List<Object> get props => [users];
+}
+
+class UserError extends UserState {
+  final String message;
+
+  UserError({required this.message});
+
+  @override
+  List<Object> get props => [message];
+}
+
+// BLoC
+class UserBloc extends Bloc<UserEvent, UserState> {
+  final GetUsers getUsers;
+
+  UserBloc({required this.getUsers}) : super(UserInitial()) {
+    on<GetUsersEvent>(_onGetUsers);
+  }
+
+  Future<void> _onGetUsers(
+    GetUsersEvent event,
+    Emitter<UserState> emit,
+  ) async {
+    emit(UserLoading());
+
+    final failureOrUsers = await getUsers(NoParams());
+
+    failureOrUsers.fold(
+      (failure) => emit(UserError(message: _mapFailureToMessage(failure))),
+      (users) => emit(UserLoaded(users: users)),
+    );
+  }
+
+  String _mapFailureToMessage(Failure failure) {
+    switch (failure.runtimeType) {
+      case ServerFailure:
+        return 'Server Failure';
+      case CacheFailure:
+        return 'Cache Failure';
+      default:
+        return 'Unexpected Error';
+    }
+  }
+}
+```
+
+### UI Page
+
+Buat file `lib/features/user/presentation/pages/users_page.dart`:
+
+```dart
+import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import '../bloc/user_bloc.dart';
+import '../widgets/user_list.dart';
+
+class UsersPage extends StatelessWidget {
+  const UsersPage({Key? key}) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Users'),
+      ),
+      body: BlocBuilder<UserBloc, UserState>(
+        builder: (context, state) {
+          if (state is UserInitial) {
+            return const Center(
+              child: Text('Press the button to load users'),
+            );
+          } else if (state is UserLoading) {
+            return const Center(child: CircularProgressIndicator());
+          } else if (state is UserLoaded) {
+            return UserList(users: state.users);
+          } else if (state is UserError) {
+            return Center(child: Text(state.message));
+          }
+          return const SizedBox();
+        },
+      ),
+      floatingActionButton: FloatingActionButton(
+        onPressed: () {
+          context.read<UserBloc>().add(GetUsersEvent());
+        },
+        child: const Icon(Icons.refresh),
+      ),
+    );
+  }
+}
+```
+
+## Dependency Injection dengan GetIt
+
+Buat file `lib/core/di/injection_container.dart`:
+
+```dart
+import 'package:dio/dio.dart';
+import 'package:get_it/get_it.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:connectivity_plus/connectivity_plus.dart';
+
+import '../../features/user/data/datasources/user_local_datasource.dart';
+import '../../features/user/data/datasources/user_remote_datasource.dart';
+import '../../features/user/data/repositories/user_repository_impl.dart';
+import '../../features/user/domain/repositories/user_repository.dart';
+import '../../features/user/domain/usecases/get_users.dart';
+import '../../features/user/presentation/bloc/user_bloc.dart';
+import '../network/network_info.dart';
+
+final sl = GetIt.instance;
+
+Future<void> init() async {
+  // Features - User
+  // Bloc
+  sl.registerFactory(
+    () => UserBloc(getUsers: sl()),
+  );
+
+  // Use cases
+  sl.registerLazySingleton(() => GetUsers(sl()));
+
+  // Repository
+  sl.registerLazySingleton<UserRepository>(
+    () => UserRepositoryImpl(
+      remoteDataSource: sl(),
+      localDataSource: sl(),
+      networkInfo: sl(),
+    ),
+  );
+
+  // Data sources
+  sl.registerLazySingleton<UserRemoteDataSource>(
+    () => UserRemoteDataSourceImpl(dio: sl()),
+  );
+
+  sl.registerLazySingleton<UserLocalDataSource>(
+    () => UserLocalDataSourceImpl(sharedPreferences: sl()),
+  );
+
+  // Core
+  sl.registerLazySingleton<NetworkInfo>(
+    () => NetworkInfoImpl(sl()),
+  );
+
+  // External
+  final sharedPreferences = await SharedPreferences.getInstance();
+  sl.registerLazySingleton(() => sharedPreferences);
+
+  sl.registerLazySingleton(() => Dio(BaseOptions(
+        baseUrl: 'https://api.example.com',
+        connectTimeout: const Duration(seconds: 5),
+        receiveTimeout: const Duration(seconds: 3),
+      )));
+
+  sl.registerLazySingleton(() => Connectivity());
+}
+```
+
+## Error Handling
+
+Buat file `lib/core/error/failures.dart`:
+
+```dart
+import 'package:equatable/equatable.dart';
+
+abstract class Failure extends Equatable {
+  @override
+  List<Object> get props => [];
+}
+
+class ServerFailure extends Failure {}
+
+class CacheFailure extends Failure {}
+
+class NetworkFailure extends Failure {}
+```
+
+Dan `lib/core/error/exceptions.dart`:
+
+```dart
+class ServerException implements Exception {}
+
+class CacheException implements Exception {}
+
+class NetworkException implements Exception {}
+```
+
+## Network Info
+
+Buat file `lib/core/network/network_info.dart`:
+
+```dart
+import 'package:connectivity_plus/connectivity_plus.dart';
+
+abstract class NetworkInfo {
+  Future<bool> get isConnected;
+}
+
+class NetworkInfoImpl implements NetworkInfo {
+  final Connectivity connectivity;
+
+  NetworkInfoImpl(this.connectivity);
+
+  @override
+  Future<bool> get isConnected async {
+    final result = await connectivity.checkConnectivity();
+    return result != ConnectivityResult.none;
+  }
+}
+```
+
+## Main.dart Setup
+
+Update `lib/main.dart`:
+
+```dart
+import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+
+import 'core/di/injection_container.dart' as di;
+import 'features/user/presentation/bloc/user_bloc.dart';
+import 'features/user/presentation/pages/users_page.dart';
+
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await di.init();
+  runApp(const MyApp());
+}
+
+class MyApp extends StatelessWidget {
+  const MyApp({Key? key}) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'Clean Architecture Demo',
+      theme: ThemeData(
+        primarySwatch: Colors.blue,
+        useMaterial3: true,
+      ),
+      home: BlocProvider(
+        create: (_) => di.sl<UserBloc>(),
+        child: const UsersPage(),
+      ),
+    );
+  }
+}
+```
+
+## Testing
+
+### Unit Test untuk Use Case
+
+Buat file `test/features/user/domain/usecases/get_users_test.dart`:
+
+```dart
+import 'package:dartz/dartz.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mocktail/mocktail.dart';
+
+import 'package:your_app/core/usecases/usecase.dart';
+import 'package:your_app/features/user/domain/entities/user.dart';
+import 'package:your_app/features/user/domain/repositories/user_repository.dart';
+import 'package:your_app/features/user/domain/usecases/get_users.dart';
+
+class MockUserRepository extends Mock implements UserRepository {}
+
+void main() {
+  late GetUsers usecase;
+  late MockUserRepository mockUserRepository;
+
+  setUp(() {
+    mockUserRepository = MockUserRepository();
+    usecase = GetUsers(mockUserRepository);
+  });
+
+  final tUsers = [
+    const User(
+      id: 1,
+      name: 'John Doe',
+      email: 'john@example.com',
+    ),
+  ];
+
+  test('should get users from the repository', () async {
+    // arrange
+    when(() => mockUserRepository.getUsers())
+        .thenAnswer((_) async => Right(tUsers));
+
+    // act
+    final result = await usecase(NoParams());
+
+    // assert
+    expect(result, Right(tUsers));
+    verify(() => mockUserRepository.getUsers());
+    verifyNoMoreInteractions(mockUserRepository);
+  });
+}
+```
+
+## Best Practices
+
+<Callout type="success" title="Best Practices">
+1. **Separation of Concerns**: Setiap layer memiliki tanggung jawab yang jelas
+2. **Dependency Rule**: Dependencies hanya mengarah ke dalam
+3. **Interface Segregation**: Gunakan abstract classes untuk contracts
+4. **Single Responsibility**: Setiap class memiliki satu tanggung jawab
+5. **Testability**: Mudah untuk di-test karena dependencies ter-inject
+</Callout>
+
+## Kesimpulan
+
+Clean Architecture memberikan struktur yang solid untuk aplikasi Flutter yang:
+
+- Mudah di-maintain dan di-scale
+- Testable di semua layer
+- Independent dari framework dan UI
+- Flexible untuk perubahan requirements
+
+## Resources
+
+- [Clean Architecture Book by Uncle Bob](https://blog.cleancoder.com)
+- [Flutter BLoC Documentation](https://bloclibrary.dev)
+- [GetIt Package](https://pub.dev/packages/get_it)
+
+Selamat coding dengan Clean Architecture!
